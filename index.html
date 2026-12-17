@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mission Catpossible</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b1026;color:#eaf4ff;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100dvh}
+  header{width:min(760px,100%);display:flex;justify-content:space-between;align-items:center;padding:12px 16px 4px;gap:8px}
+  h1{font-size:18px;margin:0;letter-spacing:.04em;flex:1}
+  button{font:inherit;border:2px solid #eaf4ff;border-radius:6px;padding:6px 14px;background:#ffb020;color:#1a1000;font-weight:700;cursor:pointer}
+  button.ghost{background:#232a44;color:#cfe9ff}
+  #hud{width:min(760px,100%);display:flex;gap:8px;padding:8px 16px;font-size:13px}
+  #hud div{flex:1;background:#101a3a;border:2px solid #2a3a6e;border-radius:6px;padding:6px;text-align:center}
+  #hud b{display:block;font-size:17px}
+  #wrap{position:relative;width:min(760px,100%);display:flex;padding:0 12px}
+  canvas{width:100%;height:auto;aspect-ratio:8/5;display:block;touch-action:none;background:#141b3d;image-rendering:pixelated;border:4px solid #2a3a6e;border-radius:8px}
+  #overlay{position:absolute;inset:0 12px;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(5,8,24,.86)}
+  #overlay p{margin:0;max-width:460px;line-height:1.5;color:#cfe9ff}
+  .hidden{display:none!important}
+  #pad{width:min(760px,100%);display:flex;gap:10px;padding:10px 16px 4px}
+  #pad button{flex:1;padding:16px 0;font-size:18px}
+  footer{padding:6px 16px 14px;font-size:11px;color:#8fb6d9;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>🐱 MISSION CATPOSSIBLE</h1>
+  <button id="mute" class="ghost" type="button">🔊</button>
+  <button id="lang" class="ghost" type="button">EN</button>
+</header>
+<div id="hud">
+  <div><span data-i="score">SKOR</span><b id="score">0</b></div>
+  <div><span data-i="hp">NYAWA</span><b id="hp">♥♥♥</b></div>
+  <div><span data-i="ammo">AMUNISI</span><b id="ammo">6</b></div>
+  <div><span data-i="stage">LEVEL</span><b id="stage">1</b></div>
+</div>
+<div id="wrap">
+  <canvas id="game" width="480" height="300"></canvas>
+  <div id="overlay">
+    <h2 id="ovTitle">Misi rahasia kucing agen!</h2>
+    <p id="ovText">Tombol ◀ ▶ jalan, ⬆ lompat, 🔫 tembak anjing penjaga. Ambil berkas rahasia 📁, ikan 🐟, dan amunisi. Sampai ke bendera buat lanjut level. Di keyboard: panah dan tombol X.</p>
+    <button id="start" type="button">MULAI MISI</button>
+  </div>
+</div>
+<div id="pad">
+  <button id="bLeft" type="button">◀</button>
+  <button id="bRight" type="button">▶</button>
+  <button id="bJump" type="button">⬆</button>
+  <button id="bShoot" type="button">🔫</button>
+</div>
+<footer id="foot">by zfamsz</footer>
+<script>
+"use strict";
+
+// --- suara WebAudio, tanpa file eksternal ---
+let AC=null, muted=localStorage.getItem("game-muted")==="1";
+function ac(){ if(!AC) AC=new (window.AudioContext||window.webkitAudioContext)(); if(AC.state==="suspended") AC.resume(); return AC; }
+function beep(freq,dur,type,vol,slide){
+  if(muted) return;
+  try{
+    const a=ac(),o=a.createOscillator(),g=a.createGain();
+    o.type=type||"square"; o.frequency.value=freq;
+    if(slide) o.frequency.exponentialRampToValueAtTime(slide,a.currentTime+dur);
+    g.gain.setValueAtTime(vol||0.06,a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+dur);
+    o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime+dur);
+  }catch(e){}
+}
+const SFX={
+  start:()=>{beep(392,.1,"square",.05);setTimeout(()=>beep(523,.1,"square",.05),100);setTimeout(()=>beep(659,.14,"square",.05),200);},
+  shoot:()=>beep(920,.08,"sawtooth",.055,180),
+  empty:()=>beep(220,.06,"square",.04),
+  pickup:()=>beep(880,.09,"square",.05,1320),
+  hit:()=>beep(150,.18,"sawtooth",.07,55),
+  jump:()=>beep(330,.12,"square",.04,660),
+  win:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,.14,"square",.05),i*110));},
+  over:()=>{beep(392,.16,"square",.05);setTimeout(()=>beep(311,.16,"square",.05),160);setTimeout(()=>beep(233,.3,"square",.05),320);}
+};
+addEventListener("pointerdown",()=>{if(!muted)ac();},{once:true});
+
+const T={
+  id:{score:"SKOR",hp:"NYAWA",ammo:"AMUNISI",stage:"LEVEL",title:"Misi rahasia kucing agen!",
+      text:"Tombol ◀ ▶ jalan, ⬆ lompat, 🔫 tembak anjing penjaga. Ambil berkas rahasia 📁, ikan 🐟, dan amunisi. Sampai ke bendera buat lanjut level. Di keyboard: panah dan tombol X.",
+      start:"MULAI MISI",again:"MAIN LAGI",over:"MISI GAGAL",win:"MISI SELESAI!",
+      foot:"by zfamsz",
+      final:s=>"Skor akhir kamu "+s+". Berkas rahasia aman di tangan kucing."},
+  en:{score:"SCORE",hp:"LIVES",ammo:"AMMO",stage:"LEVEL",title:"Secret mission, cat agent!",
+      text:"Buttons ◀ ▶ to walk, ⬆ to jump, 🔫 to shoot the guard dogs. Grab secret files 📁, fish 🐟, and ammo. Reach the flag to advance. On keyboard: arrows and X.",
+      start:"START MISSION",again:"PLAY AGAIN",over:"MISSION FAILED",win:"MISSION COMPLETE!",
+      foot:"by zfamsz",
+      final:s=>"Your final score is "+s+". The secret files are safe with the cat."}
+};
+let lang=localStorage.getItem("mcp-lang")||"id";
+const $=id=>document.getElementById(id);
+const cv=$("game"),ctx=cv.getContext("2d");
+const W=480,H=300,GROUND=262;
+const keys={left:false,right:false};
+const S={playing:false,score:0,hp:3,ammo:6,stage:1,cam:0,last:0,hurt:0,shootCd:0};
+const P={x:40,y:GROUND-40,w:22,h:40,vy:0,dir:1,onGround:true,frame:0};
+let platforms=[],enemies=[],bullets=[],pickups=[],levelW=1800;
+
+function applyLang(){
+  document.documentElement.lang=lang;
+  document.querySelectorAll("[data-i]").forEach(el=>el.textContent=T[lang][el.dataset.i]);
+  $("lang").textContent=lang==="id"?"EN":"ID";
+  $("foot").textContent=T[lang].foot;
+  if(!S.playing){$("ovTitle").textContent=T[lang].title;$("ovText").textContent=T[lang].text;$("start").textContent=T[lang].start;}
+  drawHud();
+}
+function drawHud(){
+  $("score").textContent=S.score;
+  $("hp").textContent="♥".repeat(Math.max(0,S.hp))||"—";
+  $("ammo").textContent=S.ammo;
+  $("stage").textContent=S.stage;
+}
+function makeLevel(){
+  levelW=1500+S.stage*450;
+  platforms=[{x:0,y:GROUND,w:levelW,h:H-GROUND}];
+  const n=6+S.stage*2;
+  for(let i=0;i<n;i++){
+    platforms.push({x:240+i*(levelW-420)/n,y:GROUND-64-(i%3)*42,w:96,h:12});
+  }
+  enemies=[];
+  const ne=3+S.stage*2;
+  for(let i=0;i<ne;i++){
+    enemies.push({x:420+i*(levelW-640)/ne,y:GROUND-30,w:30,h:30,hp:1+(i%2),dir:-1,
+                  minX:360+i*(levelW-640)/ne,maxX:520+i*(levelW-640)/ne,t:Math.random()*6,dead:false,hit:0});
+  }
+  pickups=[];
+  for(let i=0;i<5+S.stage;i++){
+    const onPlat=i%2===0&&platforms[i+1];
+    pickups.push({x:300+i*(levelW-520)/(5+S.stage),
+                  y:onPlat?platforms[i+1].y-26:GROUND-30,
+                  kind:i%3===0?"file":i%3===1?"fish":"ammo",dead:false,t:Math.random()*6});
+  }
+  bullets=[];
+  P.x=40;P.y=GROUND-40;P.vy=0;P.dir=1;S.cam=0;
+}
+function start(){
+  S.playing=true;S.score=0;S.hp=3;S.ammo=6;S.stage=1;S.hurt=0;
+  makeLevel();
+  $("overlay").classList.add("hidden");
+  S.last=performance.now();drawHud();requestAnimationFrame(loop);
+}
+function finish(win){
+  S.playing=false;
+  if(win)SFX.win();else SFX.over();
+  $("ovTitle").textContent=win?T[lang].win:T[lang].over;
+  $("ovText").textContent=T[lang].final(S.score);
+  $("start").textContent=T[lang].again;
+  $("overlay").classList.remove("hidden");drawHud();draw();
+}
+function jump(){
+  if(S.playing&&P.onGround){SFX.jump();P.vy=-360;P.onGround=false;}
+}
+function shoot(){
+  if(!S.playing||S.shootCd>0)return;
+  if(S.ammo<=0){SFX.empty();S.shootCd=0.25;return;}
+  S.ammo--;S.shootCd=0.28;SFX.shoot();
+  bullets.push({x:P.x+(P.dir>0?P.w+4:-10),y:P.y+16,vx:P.dir*430,dead:false});
+  drawHud();
+}
+function loop(now){
+  if(!S.playing)return;
+  const dt=Math.min(0.05,(now-S.last)/1000);S.last=now;
+  S.hurt=Math.max(0,S.hurt-dt);S.shootCd=Math.max(0,S.shootCd-dt);
+  const speed=150;
+  if(keys.left){P.x-=speed*dt;P.dir=-1;P.frame+=dt*9;}
+  if(keys.right){P.x+=speed*dt;P.dir=1;P.frame+=dt*9;}
+  P.x=Math.max(6,Math.min(levelW-40,P.x));
+  const prevBottom=P.y+P.h;
+  P.vy+=900*dt;P.y+=P.vy*dt;P.onGround=false;
+  for(const pf of platforms){
+    if(P.x+P.w>pf.x&&P.x<pf.x+pf.w&&prevBottom<=pf.y+6&&P.y+P.h>=pf.y&&P.vy>=0){
+      P.y=pf.y-P.h;P.vy=0;P.onGround=true;
+    }
+  }
+  if(P.y>GROUND-P.h){P.y=GROUND-P.h;P.vy=0;P.onGround=true;}
+  S.cam=Math.max(0,Math.min(levelW-W,P.x-150));
+  for(const b of bullets){
+    b.x+=b.vx*dt;
+    if(b.x<S.cam-40||b.x>S.cam+W+40)b.dead=true;
+    for(const e of enemies){
+      if(e.dead||b.dead)continue;
+      if(b.x>e.x&&b.x<e.x+e.w&&b.y>e.y&&b.y<e.y+e.h){
+        b.dead=true;e.hp--;e.hit=0.2;
+        if(e.hp<=0){e.dead=true;S.score+=200;SFX.pickup();}
+      }
+    }
+  }
+  bullets=bullets.filter(b=>!b.dead);
+  for(const e of enemies){
+    if(e.dead)continue;
+    e.hit=Math.max(0,e.hit-dt);e.t+=dt;
+    const dx=P.x-e.x;
+    if(Math.abs(dx)<190&&Math.abs(P.y-e.y)<70)e.dir=dx>0?1:-1;
+    else if(e.x<=e.minX)e.dir=1;
+    else if(e.x>=e.maxX)e.dir=-1;
+    e.x+=e.dir*(34+S.stage*9)*dt;
+    if(S.hurt<=0&&P.x<e.x+e.w-4&&P.x+P.w>e.x+4&&P.y<e.y+e.h&&P.y+P.h>e.y+6){
+      if(P.vy>80&&P.y+P.h-e.y<16){
+        e.hp--;e.hit=0.2;P.vy=-240;
+        if(e.hp<=0){e.dead=true;S.score+=200;SFX.pickup();}
+      }else{
+        S.hp--;S.hurt=1.2;P.x-=P.dir*30;SFX.hit();drawHud();
+        if(S.hp<=0){finish(false);return;}
+      }
+    }
+  }
+  for(const pk of pickups){
+    if(pk.dead)continue;
+    pk.t+=dt*5;
+    if(Math.abs(pk.x+11-(P.x+P.w/2))<30&&Math.abs(pk.y+11-(P.y+P.h/2))<38){
+      pk.dead=true;SFX.pickup();
+      if(pk.kind==="file")S.score+=300;
+      else if(pk.kind==="fish")S.score+=100;
+      else{S.ammo+=4;S.score+=25;}
+      drawHud();
+    }
+  }
+  if(P.x>=levelW-70){
+    S.score+=500;
+    if(S.stage>=3){finish(true);return;}
+    S.stage++;S.ammo+=4;makeLevel();SFX.win();drawHud();
+  }
+  draw();drawHud();requestAnimationFrame(loop);
+}
+function px(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));}
+function drawCat(x,y){
+  const blink=S.hurt>0&&Math.floor(S.hurt*10)%2===0;
+  const fur=blink?"#ffffff":"#f59e42",dark="#14161f",d=P.dir;
+  const step=P.onGround&&(keys.left||keys.right)?(Math.floor(P.frame)%2?3:-3):0;
+  px(x+4+step,y+30,6,10,dark);px(x+13-step,y+30,6,10,dark);   // kaki
+  px(x+3,y+14,17,18,dark);                                     // jas agen hitam
+  px(x+9,y+14,5,12,"#ffffff");                                 // kemeja
+  px(x+10,y+16,3,9,"#c0392b");                                 // dasi merah
+  px(x+4,y,15,14,fur);                                         // kepala kucing
+  px(x+4,y-4,4,5,fur);px(x+15,y-4,4,5,fur);                    // telinga
+  px(x+(d>0?14:6),y+6,3,3,dark);                               // mata
+  px(x+(d>0?18:2),y+10,3,2,"#e87a9a");                         // hidung
+  if(S.shoot>0){ px(d>0?x+22:x-8,y+16,10,4,"#ffd94d"); }
+}
+function drawDog(e){
+  const x=e.x-S.cam,y=e.y,d=e.dir;
+  const fur=e.hit>0?"#ffffff":"#8a5a33",dark="#5e3d20";
+  const step=Math.floor(e.t*8)%2?3:-3;
+  px(x+4+step,y+22,6,8,dark);px(x+20-step,y+22,6,8,dark);
+  px(x+3,y+10,25,14,fur);                                      // badan
+  px(x+(d>0?22:-4),y+2,14,13,fur);                             // kepala
+  px(x+(d>0?24:2),y-5,5,8,dark);                               // telinga
+  px(x+(d>0?33:-7),y+8,7,6,fur);                               // moncong
+  px(x+(d>0?37:-8),y+8,4,4,"#14161f");                         // hidung
+  px(x+(d>0?29:6),y+6,4,4,"#14161f");                          // mata
+  px(x+(d>0?20:4),y+13,9,4,"#c0392b");                         // kalung penjaga
+  px(x+(d>0?-6:28),y+8,8,4,fur);                               // ekor
+}
+function draw(){
+  px(0,0,W,H,"#141b3d");
+  ctx.fillStyle="#ffffff";
+  for(let i=0;i<46;i++)ctx.fillRect((i*53-S.cam*0.2)%W,(i*37)%110,2,2);
+  px(404,16,32,32,"#eaf4ff");px(396,10,28,28,"#141b3d");       // bulan sabit
+  // gedung malam bergeser
+  for(let i=0;i<8;i++){
+    const bw=92,bx=((i*bw-(S.cam*0.45)%(bw*8))%(bw*8)+bw*8)%(bw*8)-bw;
+    const bh=110+(i%3)*36,by=GROUND-bh;
+    px(bx,by,bw-10,bh,i%2?"#1d2752":"#232f63");
+    ctx.fillStyle="#ffd94d";
+    for(let r=0;r<5;r++)for(let c=0;c<3;c++)
+      if((i+r+c)%2===0)ctx.fillRect(bx+10+c*24,by+12+r*24,12,14);
+  }
+  // platform
+  for(const pf of platforms){
+    const x=pf.x-S.cam;
+    if(x+pf.w<0||x>W)continue;
+    if(pf.y===GROUND){
+      px(x,pf.y,pf.w,pf.h,"#2a3358");px(x,pf.y,pf.w,5,"#8fb6d9");
+      ctx.fillStyle="#46538a";
+      for(let gx=x-(S.cam%42);gx<x+pf.w&&gx<W;gx+=42)if(gx>-30)ctx.fillRect(gx,GROUND+16,24,4);
+    }else{
+      px(x,pf.y,pf.w,pf.h,"#3a4a7a");px(x,pf.y,pf.w,4,"#8fb6d9");
+    }
+  }
+  // bendera tujuan
+  const gx=levelW-56-S.cam;
+  if(gx>-40&&gx<W+40){
+    px(gx,GROUND-84,5,84,"#eaf4ff");
+    px(gx+5,GROUND-84,34,20,"#35c759");
+    ctx.fillStyle="#ffffff";ctx.font="700 11px monospace";ctx.textAlign="center";
+    ctx.fillText("GOAL",gx+22,GROUND-70);
+  }
+  // item
+  ctx.textAlign="center";
+  for(const pk of pickups){
+    if(pk.dead)continue;
+    const x=pk.x-S.cam+11,y=pk.y+11+Math.sin(pk.t)*3;
+    if(x<-30||x>W+30)continue;
+    ctx.save();ctx.shadowColor="#ffd94d";ctx.shadowBlur=9;
+    ctx.font="22px sans-serif";
+    ctx.fillText(pk.kind==="file"?"📁":pk.kind==="fish"?"🐟":"🧰",x,y+8);
+    ctx.restore();
+  }
+  for(const e of enemies)if(!e.dead)drawDog(e);
+  // peluru
+  ctx.fillStyle="#ffd94d";
+  for(const b of bullets)ctx.fillRect(b.x-S.cam,b.y,9,3);
+  drawCat(P.x-S.cam,P.y);
+  ctx.fillStyle="#eaf4ff";ctx.font="700 12px monospace";ctx.textAlign="left";
+  ctx.fillText("LEVEL "+S.stage+"  📁🐟🧰",10,20);
+}
+function hold(id,on,off){
+  const el=$(id);
+  el.addEventListener("pointerdown",e=>{e.preventDefault();on();});
+  el.addEventListener("pointerup",()=>off&&off());
+  el.addEventListener("pointerleave",()=>off&&off());
+  el.addEventListener("pointercancel",()=>off&&off());
+}
+hold("bLeft",()=>keys.left=true,()=>keys.left=false);
+hold("bRight",()=>keys.right=true,()=>keys.right=false);
+hold("bJump",jump);
+hold("bShoot",shoot);
+addEventListener("keydown",e=>{
+  if(e.key==="ArrowLeft")keys.left=true;
+  if(e.key==="ArrowRight")keys.right=true;
+  if(e.key==="ArrowUp"){e.preventDefault();if(!e.repeat)jump();}
+  if(e.key==="x"||e.key==="X")shoot();
+});
+addEventListener("keyup",e=>{
+  if(e.key==="ArrowLeft")keys.left=false;
+  if(e.key==="ArrowRight")keys.right=false;
+});
+$("start").addEventListener("click",()=>{SFX.start();start();});
+$("lang").addEventListener("click",()=>{
+  lang=lang==="id"?"en":"id";localStorage.setItem("mcp-lang",lang);applyLang();
+});
+$("mute").textContent=muted?"🔇":"🔊";
+$("mute").addEventListener("click",()=>{
+  muted=!muted;localStorage.setItem("game-muted",muted?"1":"0");
+  $("mute").textContent=muted?"🔇":"🔊";if(!muted)SFX.pickup();
+});
+applyLang();makeLevel();draw();
+</script>
+</body>
+</html>
